@@ -38,7 +38,7 @@
   <div class="karta" id="kartaTym" hidden><label for="tym">Tvůj tým</label><select id="tym"></select></div>
   <p id="zprava" role="status">Načítám…</p>
   <div id="formular" hidden>
-    <p class="tlumeny">Zadej dovolenou na celý rok. Víkendy a svátky se nepočítají. Po odeslání už plán nejde změnit.</p>
+    <p class="tlumeny">Zadej dovolenou na celý rok, stačí den a měsíc. Víkendy a svátky se nepočítají. Po odeslání už plán nejde změnit.</p>
     <div class="karta" id="kartaRok" hidden><label for="rok">Na který rok</label><select id="rok"></select></div>
     <div class="karta"><label for="osoba">Tvoje zkratka</label><select id="osoba"></select><div class="stav" id="narok" aria-live="polite"></div></div>
     <div id="terminy"></div>
@@ -129,7 +129,7 @@
       '<div class="dny"><div><label for="od' + i + '">Od</label><input type="date" class="od" id="od' + i + '"></div>' +
       '<div><label for="do' + i + '">Do (včetně)</label><input type="date" class="do" id="do' + i + '"></div></div><div class="stav"></div>';
     var od = k.querySelector('.od'), doDne = k.querySelector('.do');
-    [od, doDne].forEach(function (x) { x.min = F.rok + '-01-01'; x.max = F.rok + '-12-31'; x.addEventListener('input', prepocti); });
+    [od, doDne].forEach(function (x) { x.min = F.rok + '-01-01'; x.max = F.rok + '-12-31'; x.addEventListener('input', function () { x.zadano = true; doplnRok(x); prepocti(); }); predvyplnRok(x); });
     od.addEventListener('change', function () { // kalendář „Do“ se otevře rovnou u zvoleného dne
       if (od.value) { doDne.min = od.value; if (!doDne.value || doDne.value < od.value) doDne.value = od.value; }
       prepocti();
@@ -138,6 +138,19 @@
     $('terminy').appendChild(k);
     prepocti();
     return k;
+  }
+  // Rok určuje otevřený plán: ať prohlížeč nabídne nebo člověk napíše jakýkoli, platí rok plánu.
+  function doplnRok(x) {
+    if (!x.value || x.value.slice(-6) === '-02-29') return; // 29. 2. v jiném roce nemusí existovat
+    var spravne = F.rok + x.value.slice(-6);
+    if (x.value !== spravne) x.value = spravne;
+  }
+  // Prohlížeč neumí předvyplnit jen rok, proto se při vstupu do prázdného pole nastaví 1. 1. a psaním se přepíše den a měsíc.
+  // Když člověk odejde bez zadání, pole se zase vyprázdní.
+  function predvyplnRok(x) {
+    x.addEventListener('focus', function () { x.zadano = !!x.value; if (!x.value) x.value = F.rok + '-01-01'; });
+    x.addEventListener('keydown', function (e) { if (/^\d$/.test(e.key)) x.zadano = true; });
+    x.addEventListener('blur', function () { if (x.zadano === false) x.value = ''; prepocti(); });
   }
   function karty() { return Array.prototype.slice.call(document.querySelectorAll('.termin')); }
 
