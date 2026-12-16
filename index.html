@@ -1,0 +1,192 @@
+<!DOCTYPE html>
+<html lang="cs">
+<head>
+<meta charset="utf-8">
+<title>Plán řádné dovolené</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<style>
+  :root { --barva: #1f5fbf; --text: #1d2430; --tlumeny: #5b6472; --linka: #d5dae2; --chyba: #b3261e; --ok: #1b7a3d; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #eef1f6; color: var(--text); font: 16px/1.45 system-ui, "Segoe UI", Roboto, sans-serif; }
+  main { max-width: 560px; margin: 0 auto; padding: 16px 12px 150px; }
+  h1 { font-size: 24px; margin: 8px 0 4px; }
+  p { margin: 0 0 12px; } .tlumeny { color: var(--tlumeny); font-size: 14px; }
+  .karta { background: #fff; border: 1px solid var(--linka); border-radius: 10px; padding: 14px; margin: 0 0 12px; }
+  label { display: block; font-size: 14px; font-weight: 600; margin-bottom: 4px; }
+  select, input { width: 100%; min-height: 46px; padding: 8px 10px; font: inherit; color: inherit; background: #fff; border: 1px solid #8b94a3; border-radius: 8px; }
+  button { font: inherit; min-height: 46px; border-radius: 8px; padding: 8px 14px; cursor: pointer; }
+  :focus-visible { outline: 3px solid #8db4f0; outline-offset: 1px; }
+  .hlava { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; }
+  .dny { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .odebrat { min-height: 36px; padding: 4px 10px; border: 0; background: none; color: var(--chyba); }
+  .stav { font-size: 14px; margin-top: 8px; min-height: 20px; color: var(--tlumeny); }
+  .stav.chyba, .chyba { color: var(--chyba); font-weight: 600; }
+  #pridat { width: 100%; background: #fff; color: var(--barva); border: 1px dashed var(--barva); font-weight: 600; }
+  #lista { position: fixed; left: 0; right: 0; bottom: 0; background: #fff; border-top: 1px solid var(--linka); }
+  #lista > div { max-width: 560px; margin: 0 auto; padding: 10px 12px 14px; }
+  #souhrn { font-weight: 600; margin-bottom: 8px; }
+  #odeslat { width: 100%; background: var(--barva); color: #fff; border: 0; font-weight: 600; }
+  #odeslat:disabled { background: #a9b3c2; cursor: default; }
+  #zpet { width: 100%; margin-top: 6px; background: none; border: 0; color: var(--barva); }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main>
+  <h1 id="nadpis">Plán řádné dovolené</h1>
+  <p id="zprava" role="status">Načítám…</p>
+  <div id="formular" hidden>
+    <p class="tlumeny">Zadej dovolenou na celý rok. Víkendy a svátky se nepočítají. Po odeslání už plán nejde změnit.</p>
+    <div class="karta" id="kartaRok" hidden><label for="rok">Na který rok</label><select id="rok"></select></div>
+    <div class="karta"><label for="osoba">Tvoje zkratka</label><select id="osoba"></select><div class="stav" id="narok" aria-live="polite"></div></div>
+    <div id="terminy"></div>
+    <button id="pridat" type="button">+ Přidat termín</button>
+  </div>
+</main>
+<div id="lista" hidden><div>
+  <div id="souhrn" aria-live="polite"></div>
+  <button id="odeslat" type="button">Odeslat plán</button>
+  <button id="zpet" type="button" hidden>Zpět k úpravám</button>
+</div></div>
+
+<script>
+  var API = 'https://script.google.com/macros/s/AKfycbzkWWK_ab0xtKsxHgz-4tx5_x9wFpIYWg2TAZJrvtIbuSCfi-aUpIKY3rfyQRtcPc0t/exec'; // u stránky mimo Google sem tools/formular.sh doplní adresu skriptu
+  var $ = function (id) { return document.getElementById(id); };
+  var F = null, svatky = {}, potvrzuje = false, posila = false, poradi = 0;
+
+  function dnu(n) { return n + (n === 1 ? ' den' : n >= 2 && n <= 4 ? ' dny' : ' dnů'); }
+  function hlaska(text, chyba) { $('zprava').textContent = text; $('zprava').className = chyba ? 'chyba' : ''; $('zprava').hidden = !text; }
+  function vybrana() { return F.osoby.filter(function (o) { return o.zkratka === $('osoba').value; })[0]; }
+
+  // Uvnitř Googlu přes google.script.run, jinak přes fetch bez přihlášení (nezávisí na tom, kolik účtů člověk má).
+  function zavolej(d, ok, chyba) {
+    if (!API) {
+      var b = google.script.run.withSuccessHandler(ok).withFailureHandler(chyba);
+      if (d.akce === 'nacti') b.nactiFormular(); else b.odesliPlan(d.rok, d.zkratka, d.terminy);
+      return;
+    }
+    fetch(API, { method: 'POST', credentials: 'omit', referrerPolicy: 'no-referrer', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify(d) })
+      .then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); }).then(ok).catch(chyba);
+  }
+
+  function nacteno(d) {
+    if (!d.otevreno) { hlaska('Vyplňování plánu je teď zavřené.'); return; }
+    d.plany.forEach(function (p) { p.terminu = d.terminu; $('rok').add(new Option(p.rok, p.rok)); });
+    $('kartaRok').hidden = d.plany.length < 2; // v tabulce je zaškrtnutý jen jeden rok: není z čeho vybírat
+    $('rok').addEventListener('change', function () { vyberRok(d.plany[$('rok').selectedIndex]); });
+    hlaska('');
+    $('formular').hidden = $('lista').hidden = false;
+    vyberRok(d.plany[0]);
+  }
+
+  // Termíny patří ke konkrétnímu roku, při změně roku se začíná znovu.
+  function vyberRok(p) {
+    var osoba = $('osoba').value;
+    F = p;
+    $('nadpis').textContent = 'Plán řádné dovolené ' + p.rok;
+    svatky = {};
+    p.svatky.forEach(function (s) { svatky[s] = true; });
+    $('osoba').length = 0;
+    $('terminy').textContent = '';
+    $('osoba').add(new Option('Vyber…', ''));
+    p.osoby.forEach(function (o) {
+      var v = new Option(o.zkratka + (o.odeslano ? ' – už odesláno' : ''), o.zkratka);
+      v.disabled = o.odeslano;
+      $('osoba').add(v);
+      if (o.zkratka === osoba && !o.odeslano) v.selected = true;
+    });
+    pridej();
+  }
+
+  function pridej() {
+    var i = ++poradi, k = document.createElement('div');
+    k.className = 'karta termin';
+    k.innerHTML = '<div class="hlava"><strong></strong><button type="button" class="odebrat">Odebrat</button></div>' +
+      '<div class="dny"><div><label for="od' + i + '">Od</label><input type="date" class="od" id="od' + i + '"></div>' +
+      '<div><label for="do' + i + '">Do (včetně)</label><input type="date" class="do" id="do' + i + '"></div></div><div class="stav"></div>';
+    var od = k.querySelector('.od'), doDne = k.querySelector('.do');
+    [od, doDne].forEach(function (x) { x.min = F.rok + '-01-01'; x.max = F.rok + '-12-31'; x.addEventListener('input', prepocti); });
+    od.addEventListener('change', function () { // kalendář „Do“ se otevře rovnou u zvoleného dne
+      if (od.value) { doDne.min = od.value; if (!doDne.value || doDne.value < od.value) doDne.value = od.value; }
+      prepocti();
+    });
+    k.querySelector('.odebrat').addEventListener('click', function () { k.remove(); if (!karty().length) pridej(); prepocti(); });
+    $('terminy').appendChild(k);
+    prepocti();
+    return k;
+  }
+  function karty() { return Array.prototype.slice.call(document.querySelectorAll('.termin')); }
+
+  // Stejné pravidlo jako v tabulce; rozhodující kontrola je na serveru.
+  function prepocti() {
+    var obsazeno = {}, soucet = 0, vadny = false, hotove = [];
+    karty().forEach(function (k, i) {
+      k.querySelector('strong').textContent = (i + 1) + '. termín';
+      var od = k.querySelector('.od').value, doDne = k.querySelector('.do').value, stav = k.querySelector('.stav');
+      var chyba = '', text = '';
+      if (!od && !doDne) { stav.textContent = ''; stav.className = 'stav'; return; }
+      if (!od || !doDne) chyba = 'Doplň obě data.';
+      else if (od.slice(0, 4) !== String(F.rok) || doDne.slice(0, 4) !== String(F.rok)) chyba = 'Datum musí být v roce ' + F.rok + '.';
+      else if (doDne < od) chyba = 'Konec je před začátkem.';
+      else {
+        var n = 0, prekryv = false, konec = new Date(doDne + 'T00:00:00Z');
+        for (var d = new Date(od + 'T00:00:00Z'); d <= konec; d.setUTCDate(d.getUTCDate() + 1)) {
+          var den = d.toISOString().slice(0, 10), vt = d.getUTCDay();
+          if (obsazeno[den]) prekryv = true;
+          obsazeno[den] = true;
+          if (vt !== 0 && vt !== 6 && !svatky[den]) n++;
+        }
+        if (prekryv) chyba = 'Překrývá se s jiným termínem.';
+        else if (!n) chyba = 'V termínu není žádný pracovní den.';
+        else { text = dnu(n); soucet += n; hotove.push({ od: od, do: doDne }); }
+      }
+      if (chyba) vadny = true;
+      stav.textContent = chyba || text;
+      stav.className = 'stav' + (chyba ? ' chyba' : '');
+    });
+    var o = vybrana(), pres = o && soucet > o.narok;
+    $('narok').textContent = o ? 'Tvůj nárok na rok ' + F.rok + ': ' + dnu(o.narok) : '';
+    $('souhrn').textContent = !o ? 'Vyber svou zkratku. Naplánováno: ' + dnu(soucet)
+      : pres ? 'Naplánováno ' + dnu(soucet) + ' z ' + o.narok + ', uber ' + dnu(soucet - o.narok)
+      : 'Naplánováno ' + dnu(soucet) + ' z ' + o.narok + ', zbývá ' + dnu(o.narok - soucet);
+    $('souhrn').className = pres ? 'chyba' : '';
+    $('odeslat').disabled = posila || !o || pres || vadny || !hotove.length;
+    $('pridat').hidden = potvrzuje || karty().length >= F.terminu;
+    return hotove;
+  }
+
+  function rezim(p) { // potvrzení: pole se zamknou, aby se odeslalo přesně to, co je vidět
+    potvrzuje = p;
+    document.querySelectorAll('#formular input, #formular select, .odebrat').forEach(function (x) { x.disabled = p; });
+    $('zpet').hidden = !p;
+    prepocti();
+    $('odeslat').textContent = p ? 'Ano, odeslat plán ' + F.rok + ' za ' + $('osoba').value : 'Odeslat plán';
+  }
+
+  function odesli() {
+    if (!potvrzuje) { hlaska(''); rezim(true); return; }
+    var hotove = prepocti();
+    posila = true; $('zpet').hidden = true; prepocti(); $('odeslat').textContent = 'Odesílám…';
+    zavolej({ akce: 'odesli', rok: F.rok, zkratka: $('osoba').value, terminy: hotove }, function (v) {
+      posila = false;
+      if (v.chyba) { rezim(false); hlaska(v.chyba, true); window.scrollTo(0, 0); return; }
+      $('formular').hidden = $('lista').hidden = true;
+      hlaska('Hotovo. Plán na rok ' + F.rok + ' za ' + $('osoba').value + ' je uložený: ' + dnu(v.dni) + ' z ' + v.narok + '. Stránku můžeš zavřít.');
+      window.scrollTo(0, 0);
+    }, function () {
+      posila = false; rezim(false);
+      hlaska('Odeslání se nepovedlo, zkontroluj připojení a zkus to znovu.', true); window.scrollTo(0, 0);
+    });
+  }
+
+  $('osoba').addEventListener('change', prepocti);
+  $('pridat').addEventListener('click', function () { pridej().querySelector('.od').focus(); });
+  $('odeslat').addEventListener('click', odesli);
+  $('zpet').addEventListener('click', function () { rezim(false); });
+  zavolej({ akce: 'nacti' }, function (d) { if (d.chyba) hlaska(d.chyba, true); else nacteno(d); }, function () {
+    hlaska('Formulář se nepodařilo načíst. Obnov stránku.', true);
+  });
+</script>
+</body>
+</html>
