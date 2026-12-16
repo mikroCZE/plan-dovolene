@@ -35,6 +35,7 @@
 <body>
 <main>
   <h1 id="nadpis">Plán řádné dovolené</h1>
+  <div class="karta" id="kartaTym" hidden><label for="tym">Tvůj tým</label><select id="tym"></select></div>
   <p id="zprava" role="status">Načítám…</p>
   <div id="formular" hidden>
     <p class="tlumeny">Zadej dovolenou na celý rok. Víkendy a svátky se nepočítají. Po odeslání už plán nejde změnit.</p>
@@ -63,18 +64,40 @@
   function zavolej(d, ok, chyba) {
     if (!API) {
       var b = google.script.run.withSuccessHandler(ok).withFailureHandler(chyba);
-      if (d.akce === 'nacti') b.nactiFormular(); else b.odesliPlan(d.rok, d.zkratka, d.terminy);
+      if (d.akce === 'nacti') b.nactiFormular(d.tym); else b.odesliPlan(d.tym, d.rok, d.zkratka, d.terminy);
       return;
     }
     fetch(API, { method: 'POST', credentials: 'omit', referrerPolicy: 'no-referrer', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify(d) })
       .then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); }).then(ok).catch(chyba);
   }
 
+  function tymy(d) {
+    if (d.tymy.length > 1) $('tym').add(new Option('Vyber…', ''));
+    d.tymy.forEach(function (t) { $('tym').add(new Option(t, t)); });
+    $('kartaTym').hidden = d.tymy.length < 2;
+    $('tym').addEventListener('change', vyberTym);
+    vyberTym();
+  }
+
+  // Zkratky a nároky se stahují až pro vybraný tým.
+  function vyberTym() {
+    var tym = $('tym').value;
+    $('formular').hidden = $('lista').hidden = true;
+    $('nadpis').textContent = 'Plán řádné dovolené';
+    if (!tym) { hlaska('Nejdřív vyber svůj tým.'); return; }
+    hlaska('Načítám…');
+    zavolej({ akce: 'nacti', tym: tym }, function (d) {
+      if ($('tym').value !== tym) return; // mezitím je vybraný jiný tým
+      if (d.chyba) hlaska(d.chyba, true); else nacteno(d);
+    }, function () { if ($('tym').value === tym) hlaska('Formulář se nepodařilo načíst. Obnov stránku.', true); });
+  }
+
   function nacteno(d) {
-    if (!d.otevreno) { hlaska('Vyplňování plánu je teď zavřené.'); return; }
+    if (!d.otevreno) { hlaska('Vyplňování plánu pro ' + $('tym').value + ' je teď zavřené.'); return; }
+    $('rok').length = 0; $('osoba').length = 0;
     d.plany.forEach(function (p) { p.terminu = d.terminu; $('rok').add(new Option(p.rok, p.rok)); });
     $('kartaRok').hidden = d.plany.length < 2; // v tabulce je zaškrtnutý jen jeden rok: není z čeho vybírat
-    $('rok').addEventListener('change', function () { vyberRok(d.plany[$('rok').selectedIndex]); });
+    $('rok').onchange = function () { vyberRok(d.plany[$('rok').selectedIndex]); };
     hlaska('');
     $('formular').hidden = $('lista').hidden = false;
     vyberRok(d.plany[0]);
@@ -158,20 +181,20 @@
 
   function rezim(p) { // potvrzení: pole se zamknou, aby se odeslalo přesně to, co je vidět
     potvrzuje = p;
-    document.querySelectorAll('#formular input, #formular select, .odebrat').forEach(function (x) { x.disabled = p; });
+    document.querySelectorAll('#tym, #formular input, #formular select, .odebrat').forEach(function (x) { x.disabled = p; });
     $('zpet').hidden = !p;
     prepocti();
-    $('odeslat').textContent = p ? 'Ano, odeslat plán ' + F.rok + ' za ' + $('osoba').value : 'Odeslat plán';
+    $('odeslat').textContent = p ? 'Ano, odeslat plán ' + F.rok + ' za ' + $('osoba').value + ' (' + $('tym').value + ')' : 'Odeslat plán';
   }
 
   function odesli() {
     if (!potvrzuje) { hlaska(''); rezim(true); return; }
     var hotove = prepocti();
     posila = true; $('zpet').hidden = true; prepocti(); $('odeslat').textContent = 'Odesílám…';
-    zavolej({ akce: 'odesli', rok: F.rok, zkratka: $('osoba').value, terminy: hotove }, function (v) {
+    zavolej({ akce: 'odesli', tym: $('tym').value, rok: F.rok, zkratka: $('osoba').value, terminy: hotove }, function (v) {
       posila = false;
       if (v.chyba) { rezim(false); hlaska(v.chyba, true); window.scrollTo(0, 0); return; }
-      $('formular').hidden = $('lista').hidden = true;
+      $('kartaTym').hidden = $('formular').hidden = $('lista').hidden = true;
       hlaska('Hotovo. Plán na rok ' + F.rok + ' za ' + $('osoba').value + ' je uložený: ' + dnu(v.dni) + ' z ' + v.narok + '. Stránku můžeš zavřít.');
       window.scrollTo(0, 0);
     }, function () {
@@ -184,7 +207,7 @@
   $('pridat').addEventListener('click', function () { pridej().querySelector('.od').focus(); });
   $('odeslat').addEventListener('click', odesli);
   $('zpet').addEventListener('click', function () { rezim(false); });
-  zavolej({ akce: 'nacti' }, function (d) { if (d.chyba) hlaska(d.chyba, true); else nacteno(d); }, function () {
+  zavolej({ akce: 'nacti' }, function (d) { if (d.chyba) hlaska(d.chyba, true); else tymy(d); }, function () {
     hlaska('Formulář se nepodařilo načíst. Obnov stránku.', true);
   });
 </script>
